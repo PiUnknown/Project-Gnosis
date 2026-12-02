@@ -146,6 +146,9 @@ def run(
     state.files_with_content = len(content_paths)
     del paths_to_fetch
 
+    # Extract README content for use in the understanding report
+    _extract_readme(state)
+
     # Step 6: Update line counts now that content is available
     for metadata in state.file_manifest:
         if metadata.path in state.raw_contents:
@@ -173,6 +176,37 @@ def run(
     gc.collect()
 
     return state
+
+
+def _extract_readme(state: ArchaeonState) -> None:
+    """
+    Look for a README in raw_contents and store it in state.readme_content.
+    Checks common README file names in order of preference.
+    Limited to 8 KB to keep the LLM prompt size bounded.
+    """
+    README_CANDIDATES = [
+        "README.md", "readme.md", "README.rst", "readme.rst",
+        "README.txt", "readme.txt", "README",
+    ]
+    MAX_README_CHARS = 8_000
+
+    for name in README_CANDIDATES:
+        content = state.raw_contents.get(name)
+        if content:
+            state.readme_content = content[:MAX_README_CHARS]
+            print(f"  README found: {name} ({len(content)} chars, "
+                  f"using first {min(len(content), MAX_README_CHARS)})")
+            return
+
+    # Also check one directory deep (e.g. docs/README.md)
+    for path, content in state.raw_contents.items():
+        lower = path.lower()
+        if lower.startswith("readme") or lower.endswith("/readme.md"):
+            state.readme_content = content[:MAX_README_CHARS]
+            print(f"  README found: {path}")
+            return
+
+    print("  No README found")
 
 
 def _print_summary(state: ArchaeonState) -> None:

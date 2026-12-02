@@ -229,7 +229,7 @@ def _resolve_internal_imports(state: ArchaeonState, file_paths: set) -> None:
         lang = symbol_table.language
         for imp in symbol_table.imports:
             if lang == 'Python':
-                imp.is_internal = _is_internal_python(imp.module, file_paths)
+                imp.is_internal = _is_internal_python(imp.module, file_paths, file_path)
             elif lang in ('JavaScript', 'TypeScript'):
                 imp.is_internal = _is_internal_js(imp.module, file_paths)
             elif lang == 'Go':
@@ -242,15 +242,35 @@ def _resolve_internal_imports(state: ArchaeonState, file_paths: set) -> None:
                 imp.is_internal = _is_internal_c(imp.module, file_paths)
 
 
-def _is_internal_python(module: str, file_paths: set) -> bool:
+def _is_internal_python(module: str, file_paths: set, importer_path: str = "") -> bool:
     if not module:
         return False
     if module.startswith('.'):
         return True
-    base = module.replace('.', '/')
-    for prefix in ('', 'src/', 'app/'):
-        if (prefix + base + '.py') in file_paths or (prefix + base + '/__init__.py') in file_paths:
-            return True
+    # Handle multi-module imports: `import os, sys` stores module as "os, sys"
+    # Split on commas and check each segment independently.
+    segments = [s.strip() for s in module.split(',')]
+
+    # Build the list of directory prefixes to try.
+    # Always check the importer's own directory first — this handles projects
+    # structured as a flat package (e.g. Booster/main.py imports from
+    # Booster/database.py using 'from database import ...').
+    prefixes = ['', 'src/', 'app/']
+    if importer_path:
+        # e.g. "Booster/main.py" → "Booster/"
+        parent = '/'.join(importer_path.replace('\\', '/').split('/')[:-1])
+        if parent:
+            dir_prefix = parent + '/'
+            if dir_prefix not in prefixes:
+                prefixes.insert(0, dir_prefix)
+
+    for seg in segments:
+        if not seg:
+            continue
+        base = seg.replace('.', '/')
+        for prefix in prefixes:
+            if (prefix + base + '.py') in file_paths or (prefix + base + '/__init__.py') in file_paths:
+                return True
     return False
 
 

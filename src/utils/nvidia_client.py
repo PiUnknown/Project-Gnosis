@@ -45,7 +45,10 @@ TIMEOUT:
 import os
 import re
 import time
+import logging
 from typing import Optional
+
+logger = logging.getLogger(__name__)
 
 NVIDIA_BASE_URL_DEFAULT = "https://integrate.api.nvidia.com/v1"
 
@@ -282,6 +285,11 @@ def call_llm(
                         f"after {elapsed:.1f}s (finish_reason={finish}, "
                         f"tokens={tokens_used})"
                     )
+                    logger.warning(
+                        "LLM empty completion: model=%s latency=%.1fs "
+                        "tokens=%s finish=%s",
+                        resolved_model, elapsed, tokens_used, finish,
+                    )
                     break
 
                 print(
@@ -289,6 +297,12 @@ def call_llm(
                     f"tokens={tokens_used}  "
                     f"response={len(cleaned or '')}chars  "
                     f"finish={finish}"
+                )
+                logger.info(
+                    "LLM call OK: model=%s latency=%.1fs tokens=%s "
+                    "response_chars=%d finish=%s",
+                    resolved_model, elapsed, tokens_used,
+                    len(cleaned or ""), finish,
                 )
                 if model_index > 0:
                     print(
@@ -308,6 +322,10 @@ def call_llm(
                     print(
                         f"  [NVIDIA] [FAIL] Model unavailable: {exc_type}. "
                         f"Skipping remaining retries for {resolved_model}."
+                    )
+                    logger.error(
+                        "LLM model unavailable: model=%s error=%s:%s",
+                        resolved_model, exc_type, exc,
                     )
                     break
 
@@ -347,6 +365,11 @@ def call_llm(
                         f"(after {elapsed:.1f}s). "
                         f"Retrying in {delay:.0f}s... | {exc_type}: {exc}"
                     )
+                    logger.warning(
+                        "LLM retriable error (will retry): model=%s attempt=%d "
+                        "latency=%.1fs label=%s error=%s:%s",
+                        resolved_model, attempt + 1, elapsed, label, exc_type, exc,
+                    )
                     time.sleep(delay)
                     delay *= 2
                     continue
@@ -356,9 +379,18 @@ def call_llm(
                     f"{resolved_model} after {attempt + 1} attempt(s) "
                     f"({elapsed:.1f}s). {exc_type}: {exc}"
                 )
+                logger.error(
+                    "LLM call failed: model=%s attempts=%d latency=%.1fs "
+                    "label=%s error=%s:%s",
+                    resolved_model, attempt + 1, elapsed, label, exc_type, exc,
+                )
                 break
 
     print(f"  [NVIDIA] [FAIL] All {len(models)} configured model(s) failed. {last_error}")
+    logger.error(
+        "LLM all models failed: models_tried=%d last_error=%s",
+        len(models), last_error,
+    )
     if raise_on_failure:
         raise LLMUnavailableError(last_error)
     return None

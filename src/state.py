@@ -38,6 +38,7 @@ class ArchaeonState:
     # --- Agent 1: Ingestion ---
     file_manifest: list = field(default_factory=list)   # list[FileMetadata]
     raw_contents: dict = field(default_factory=dict)    # path -> str
+    readme_content: Optional[str] = None                # README text if found in the repo
 
     # --- Agent 2: AST Parser ---
     symbol_tables: dict = field(default_factory=dict)   # path -> SymbolTable
@@ -73,6 +74,7 @@ class ArchaeonState:
     file_explanations_json: Optional[str] = None
     agent_context_md: str = None            # agent_context.md (AI coding agent-oriented)
     complexity_report_json: str = None
+    understanding_sections: dict = field(default_factory=dict)  # from understanding_writer
 
     # --- Repository Analysis Tiers ---
     analysis_mode: str = "Full"

@@ -14,6 +14,7 @@ from src.agents import dependency_graph
 from src.agents import complexity_scorer
 from src.agents import code_rag
 from src.agents import doc_generator
+from src.agents import understanding_writer
 from src.utils.metrics import log_phase_start, log_phase_end
 
 
@@ -124,6 +125,13 @@ def run_pipeline(
 
     # --- Phase 7: Doc Generator ---
     t_start = log_phase_start("Document Generator")
+    try:
+        state = understanding_writer.run(state)
+    except Exception as exc:
+        import logging
+        logging.getLogger(__name__).warning(
+            "Understanding writer failed, continuing without: %s", exc
+        )
     state = doc_generator.run(state)
     log_phase_end("Document Generator", t_start, objects_cleaned=["Released report builders", "Released intermediate markdown components"])
     if on_agent_complete:

@@ -72,17 +72,26 @@ def _resolve_python(importer_path: str, import_info, file_paths: set) -> list:
     module = import_info.module
     names  = import_info.names
     if not module.startswith('.'):
-        return _resolve_python_absolute(module, file_paths)
+        return _resolve_python_absolute(module, file_paths, importer_path)
     return _resolve_python_relative(importer_path, module, names, file_paths)
 
 
-def _resolve_python_absolute(module: str, file_paths: set) -> list:
+def _resolve_python_absolute(module: str, file_paths: set, importer_path: str = "") -> list:
     segments = [s.strip() for s in module.split(',')]
     resolved = []
     for seg in segments:
         base = seg.replace('.', '/')
-        # Check direct, src/, and app/ layouts
-        for prefix in ('', 'src/', 'app/'):
+        # Check importer's own directory first (handles flat packages like
+        # "Booster/main.py" importing "from database import X" where
+        # "Booster/database.py" exists)
+        prefixes = []
+        if importer_path:
+            parent = '/'.join(importer_path.replace('\\', '/').split('/')[:-1])
+            if parent:
+                prefixes.append(parent + '/')
+        prefixes.extend(['', 'src/', 'app/'])
+
+        for prefix in prefixes:
             result = _try_python_path_variants(prefix + base, file_paths)
             if result:
                 resolved.extend(result)

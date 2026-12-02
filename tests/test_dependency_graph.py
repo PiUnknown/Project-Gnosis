@@ -496,3 +496,157 @@ class TestMultiLanguageResolution:
         imp = make_import("github.com/org/repo/pkg/auth", names=[])
         res = resolve_import_to_paths("cmd/server/main.go", imp, "Go", file_paths)
         assert res == ["pkg/auth/auth.go"]
+
+
+# -----------------------------------------------------------------------
+# Zero-edge bug: multi-module import detection fix
+# -----------------------------------------------------------------------
+
+class TestMultiModuleImportInternalDetection:
+    """
+    Regression tests for the zero-edge bug:
+    'import a, b' stores module as 'a, b' (comma-separated string).
+    _is_internal_python must split on commas before checking file_paths.
+    Without the fix, 'a, b' was treated as a single non-existent module
+    and marked external, so no edges were added for these imports.
+    """
+
+    def test_comma_separated_module_marked_internal(self):
+        from src.agents.ast_parser import _is_internal_python
+        file_paths = {"utils.py", "config.py", "main.py"}
+        # 'import utils, config' → module = "utils, config"
+        assert _is_internal_python("utils, config", file_paths) is True
+
+    def test_comma_separated_stdlib_stays_external(self):
+        from src.agents.ast_parser import _is_internal_python
+        file_paths = {"utils.py", "config.py"}
+        # 'import os, sys' — neither is in file_paths
+        assert _is_internal_python("os, sys", file_paths) is False
+
+    def test_comma_separated_mixed_internal_external(self):
+        from src.agents.ast_parser import _is_internal_python
+        # If ANY segment is internal, the whole import is flagged internal.
+        # This matches the resolver's behavior (it splits and checks each).
+        file_paths = {"config.py"}
+        # 'import os, config' → "os" external, "config" internal → True
+        assert _is_internal_python("os, config", file_paths) is True
+
+    def test_comma_separated_single_space_handled(self):
+        from src.agents.ast_parser import _is_internal_python
+        file_paths = {"config.py"}
+        assert _is_internal_python("config", file_paths) is True
+        # With extra spaces around the comma
+        assert _is_internal_python("os ,  config", file_paths) is True
+
+    def test_comma_import_creates_edges_in_graph(self):
+        """
+        End-to-end: 'import a, b' in module_c should produce two graph edges.
+        Before the fix, _is_internal_python("a, b", ...) returned False, so
+        is_internal was never set to True and no edges were added.
+        """
+        from src.parsers.base import ImportInfo
+        from src.agents.ast_parser import _is_internal_python
+
+        files = ["a.py", "b.py", "c.py"]
+        file_paths_set = set(files)
+
+        # Verify the fix: _is_internal_python correctly identifies "a, b" as internal
+        assert _is_internal_python("a, b", file_paths_set) is True, (
+            "Prerequisite: _is_internal_python must return True for 'a, b' "
+            "when both a.py and b.py are in file_paths"
+        )
+
+        # Build the import and mark it internal (as _resolve_internal_imports would)
+        a_imp = ImportInfo(module="a, b", names=[], is_from_import=False, is_internal=True)
+        symbol_tables = {
+            "a.py": make_symbol_table("a.py", "Python"),
+            "b.py": make_symbol_table("b.py", "Python"),
+            "c.py": make_symbol_table("c.py", "Python", imports=[a_imp]),
+        }
+        state = make_state(files, symbol_tables)
+        result = run(state)
+        # Both edges should exist after the fix
+        assert result.dependency_graph.has_edge("c.py", "a.py"), (
+            "Zero-edge bug: 'import a, b' did not create edge c→a"
+        )
+        assert result.dependency_graph.has_edge("c.py", "b.py"), (
+            "Zero-edge bug: 'import a, b' did not create edge c→b"
+        )
+        assert result.dependency_graph.number_of_edges() == 2
+
+    def test_single_internal_import_unaffected(self):
+        """Single imports must still work after the comma-split change."""
+        files = ["src/a.py", "src/b.py"]
+        symbol_tables = {
+            "src/a.py": make_symbol_table(
+                "src/a.py", "Python",
+                imports=[make_import("src.b")]
+            ),
+            "src/b.py": make_symbol_table("src/b.py", "Python"),
+        }
+        state = make_state(files, symbol_tables)
+        result = run(state)
+        assert result.dependency_graph.has_edge("src/a.py", "src/b.py")
+        assert result.dependency_graph.number_of_edges() == 1
+
+
+# -----------------------------------------------------------------------
+# Zero-edge bug: flat-package same-directory import fix
+# -----------------------------------------------------------------------
+
+class TestFlatPackageImportDetection:
+    """
+    Regression tests for the second zero-edge scenario:
+    A project structured as "Booster/main.py", "Booster/database.py" etc.
+    where main.py does "from database import X" (absolute import, no src/
+    or app/ prefix). The importer's own directory must be checked.
+    """
+
+    def test_sibling_file_marked_internal_in_flat_package(self):
+        from src.agents.ast_parser import _is_internal_python
+        file_paths = {"Booster/main.py", "Booster/database.py", "Booster/commenter.py"}
+        # 'from database import X' in Booster/main.py
+        assert _is_internal_python("database", file_paths, "Booster/main.py") is True
+
+    def test_sibling_stdlib_name_still_external(self):
+        from src.agents.ast_parser import _is_internal_python
+        file_paths = {"Booster/main.py", "Booster/database.py"}
+        # 'import os' — os.py is not in the manifest
+        assert _is_internal_python("os", file_paths, "Booster/main.py") is False
+
+    def test_different_package_sibling_not_marked_internal(self):
+        from src.agents.ast_parser import _is_internal_python
+        file_paths = {"Booster/main.py", "Hunter/database.py"}
+        # 'from database import X' in Booster/main.py — Hunter/database.py is not a sibling
+        assert _is_internal_python("database", file_paths, "Booster/main.py") is False
+
+    def test_flat_package_resolution_produces_edges(self):
+        """
+        End-to-end: Booster/main.py importing 'from database import X'
+        should resolve to Booster/database.py and create a graph edge.
+        """
+        from src.parsers.base import ImportInfo
+        from src.agents.ast_parser import _is_internal_python
+
+        files = ["Booster/main.py", "Booster/database.py", "Booster/commenter.py"]
+        file_paths_set = set(files)
+
+        # Verify fix: same-directory import is marked internal
+        assert _is_internal_python("database", file_paths_set, "Booster/main.py") is True
+
+        db_imp = ImportInfo(module="database", names=["DB"], is_from_import=True, is_internal=True)
+        cm_imp = ImportInfo(module="commenter", names=["Commenter"], is_from_import=True, is_internal=True)
+        symbol_tables = {
+            "Booster/main.py": make_symbol_table(
+                "Booster/main.py", "Python", imports=[db_imp, cm_imp]
+            ),
+            "Booster/database.py": make_symbol_table("Booster/database.py", "Python"),
+            "Booster/commenter.py": make_symbol_table("Booster/commenter.py", "Python"),
+        }
+        state = make_state(files, symbol_tables)
+        result = run(state)
+        assert result.dependency_graph.has_edge("Booster/main.py", "Booster/database.py"), (
+            "Flat-package bug: same-dir import did not create edge"
+        )
+        assert result.dependency_graph.has_edge("Booster/main.py", "Booster/commenter.py")
+        assert result.dependency_graph.number_of_edges() == 2

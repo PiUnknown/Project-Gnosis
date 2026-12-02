@@ -14,6 +14,7 @@ store updates without touching the orchestrator.
 """
 import os
 import sys
+import logging
 import traceback
 from pathlib import PurePosixPath
 
@@ -35,7 +36,10 @@ from src.agents import dependency_graph
 from src.agents import complexity_scorer
 from src.agents import code_rag
 from src.agents import doc_generator
+from src.agents import understanding_writer
 from src.utils.metrics import log_phase_start, log_phase_end
+
+logger = logging.getLogger(__name__)
 
 
 def run(job_id: str, repo_url: str, options: dict) -> None:
@@ -153,6 +157,13 @@ def run(job_id: str, repo_url: str, options: dict) -> None:
         # ---- Phase 7: Doc Generator --------------------------------
         _start_phase(job_id, "doc_generator")
         t_start = log_phase_start("Document Generator")
+
+        # Understanding sections (LLM-generated prose for the new sections)
+        try:
+            state = understanding_writer.run(state)
+        except Exception as exc:
+            logger.warning("Understanding writer failed, continuing without it: %s", exc)
+
         state = doc_generator.run(state)
         log_phase_end("Document Generator", t_start, objects_cleaned=["Released report builders", "Released intermediate markdown components"])
         _end_phase(job_id, "doc_generator")

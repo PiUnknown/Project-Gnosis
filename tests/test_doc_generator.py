@@ -844,3 +844,108 @@ class TestHelperFunctions:
         assert "Partial AI explanations" in result.file_explanations_doc
         assert "2 of 4" in result.file_explanations_doc
         assert "Partial AI explanations" in result.agent_context_md
+
+
+# -----------------------------------------------------------------------
+# Tests for the new understanding sections in onboarding.md
+# -----------------------------------------------------------------------
+
+from src.agents.doc_generator import _build_understanding_sections
+
+
+class TestUnderstandingSections:
+    """
+    Tests for the _build_understanding_sections() function which embeds
+    the LLM-generated prose sections at the top of onboarding.md.
+    """
+
+    def test_returns_empty_string_when_no_understanding_sections(self):
+        state = make_full_state()
+        state.understanding_sections = {}
+        result = _build_understanding_sections(state)
+        assert result == ""
+
+    def test_returns_empty_string_when_attribute_missing(self):
+        """State from old pipeline path may lack understanding_sections attr."""
+        state = make_full_state()
+        # Remove the attribute entirely to simulate old pipeline state
+        if hasattr(state, "understanding_sections"):
+            del state.__dict__["understanding_sections"]
+        result = _build_understanding_sections(state)
+        assert result == ""
+
+    def test_includes_all_six_sections_when_present(self):
+        state = make_full_state()
+        state.understanding_sections = {
+            "system_overview":    "## System Overview\n\nWhat this does.",
+            "architecture":       "## Architecture\n\nHow it works.",
+            "execution_flow":     "## Execution Flow\n\nWhere it starts.",
+            "file_responsibilities": "## File Responsibilities\n\n- `a.py`: does A.",
+            "file_relationships": "## File Relationships\n\nA imports B.",
+            "key_functions":      "## Key Functions\n\n`main()` does X.",
+        }
+        result = _build_understanding_sections(state)
+        for section_text in ["What this does", "How it works", "Where it starts",
+                              "does A", "imports B", "does X"]:
+            assert section_text in result, f"Missing: {section_text!r}"
+
+    def test_ends_with_horizontal_rule(self):
+        state = make_full_state()
+        state.understanding_sections = {
+            "system_overview": "## System Overview\n\nContent.",
+        }
+        result = _build_understanding_sections(state)
+        assert "---" in result
+
+    def test_skips_empty_sections(self):
+        state = make_full_state()
+        state.understanding_sections = {
+            "system_overview":    "## System Overview\n\nContent.",
+            "architecture":       "",           # empty → should be skipped
+            "execution_flow":     "   ",        # whitespace only → skipped
+            "file_responsibilities": "## File Responsibilities\n\nSome files.",
+            "file_relationships": "",
+            "key_functions":      "## Key Functions\n\nSome fns.",
+        }
+        result = _build_understanding_sections(state)
+        assert "Content." in result
+        assert "Some files." in result
+        # Architecture was empty, should not add blank H2 to the doc
+        assert result.count("## Architecture") == 0
+
+    def test_understanding_sections_appear_before_metrics_in_full_run(self):
+        """Verify that understanding sections appear before ## Project Summary."""
+        state = make_full_state()
+        state.understanding_sections = {
+            "system_overview":    "## System Overview\n\nWhat this does.",
+            "architecture":       "## Architecture\n\nHow it works.",
+            "execution_flow":     "## Execution Flow\n\nWhere it starts.",
+            "file_responsibilities": "## File Responsibilities\n\n- `a.py`: does A.",
+            "file_relationships": "## File Relationships\n\nA imports B.",
+            "key_functions":      "## Key Functions\n\nMain function does X.",
+        }
+        result = run(state)
+        doc = result.final_doc
+        idx_overview = doc.find("## System Overview")
+        idx_summary = doc.find("## Project Summary")
+        assert idx_overview != -1, "System Overview not found in onboarding.md"
+        assert idx_summary != -1, "Project Summary not found in onboarding.md"
+        assert idx_overview < idx_summary, (
+            "Understanding sections must come BEFORE ## Project Summary"
+        )
+
+    def test_understanding_sections_appear_before_stats(self):
+        state = make_full_state()
+        state.understanding_sections = {
+            "system_overview": "## System Overview\n\nContent here.",
+            "architecture":    "## Architecture\n\nMain components.",
+            "execution_flow":  "## Execution Flow\n\nStarts at main.",
+            "file_responsibilities": "## File Responsibilities\n\nFiles.",
+            "file_relationships": "## File Relationships\n\nRelations.",
+            "key_functions":   "## Key Functions\n\nFunctions.",
+        }
+        result = run(state)
+        doc = result.final_doc
+        idx_overview = doc.find("## System Overview")
+        idx_stats = doc.find("## Repository Statistics")
+        assert idx_overview < idx_stats
